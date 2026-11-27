@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Model router",
+    "description": "Adds an Auto router provider whose single model sends each message to the model you configured for that task: code, design, chat."
+  }
+}

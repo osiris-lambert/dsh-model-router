@@ -1,0 +1,34 @@
+# Default routing table — edit to match your profile's registered providers.
+# Route order determines keyword match priority.
+# Provider and model fields reference ids visible in your model picker.
+# Leave provider and model blank (empty string) if you haven't decided yet.
+- insert:
+    - id: model-router
+      name: dsh-model-router
+      config:
+        defaultRoute: chat
+        # Optional: a fast, cheap model that classifies messages.
+        # Leave both fields empty to use keyword-only routing (no extra call).
+        classifier:
+          provider: ""
+          model: ""
+        routes:
+          - id: coding
+            label: Writing, reading, debugging, or refactoring code
+            provider: ""
+            model: ""
+            keywords: [code, coding, bug, debug, refactor, function, test]
+          - id: design
+            label: Solution or architecture design, plans, tradeoffs
+            provider: ""
+            model: ""
+            keywords: [design, architecture, plan, approach, tradeoff]
+          - id: build-test
+            label: Build, deploy, run tests, verify environments across local or remote servers
+            provider: ""
+            model: ""
+            keywords: [build, deploy, test, ci, run, verify, environment, server, ssh, shell, docker]
+          - id: chat
+            label: Everyday conversation, quick questions, explanations
+            provider: ""
+            model: ""

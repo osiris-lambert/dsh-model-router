@@ -1,0 +1,60 @@
+{
+  "name": "dsh-model-router",
+  "version": "0.1.0",
+  "description": "An LLM provider that classifies each user message and forwards it to the model you configured for that task. Routing uses keyword matching, an optional classifier model, and a fallback default — all configurable in Settings.",
+  "type": "module",
+  "license": "MIT",
+  "engines": {
+    "dsh": ">=0.2.2-alpha.2 <0.3.0"
+  },
+  "exports": {
+    ".": "./index.js",
+    "./client": "./client.js",
+    "./package.json": "./package.json",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg"
+  },
+  "files": [
+    "index.js",
+    "client.js",
+    "cordis.patch.yml",
+    "locale/*.json",
+    "icon.svg",
+    "README.md",
+    "README.zh.md"
+  ],
+  "scripts": {
+    "check": "node --check index.js && node --check client.js",
+    "test": "node scripts/self-check.mjs"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/osiris-lambert/dsh-model-router.git"
+  },
+  "homepage": "https://github.com/osiris-lambert/dsh-model-router#readme",
+  "bugs": {
+    "url": "https://github.com/osiris-lambert/dsh-model-router/issues"
+  },
+  "keywords": [
+    "dsh",
+    "dsh-plugin",
+    "deepseek-harness",
+    "cordis",
+    "llm",
+    "model-router",
+    "routing",
+    "auto-router"
+  ],
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "inject": [
+        "@deepseek-ai/dsh-client-ui-settings",
+        "@deepseek-ai/dsh-client-ui-settings-general"
+      ]
+    }
+  }
+}
