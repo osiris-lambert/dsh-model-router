@@ -3,8 +3,9 @@ const React = require('react')
 const { useState, useEffect, useCallback, useSyncExternalStore } = React
 const NS = 'model-router'
 const COPY = {
-  en: { stale: 'Settings changed elsewhere. Reload to discard this draft and edit the latest version.', reload: 'Reload', unavailable: 'The host has not exposed router settings.', title: 'Model router', description: 'Configure task-based model routing.', routes: 'Routing rules', id: 'Route ID', label: 'Task description', provider: 'Provider', model: 'Model', keywords: 'Keywords, comma-separated', defaultRoute: 'Default route ID', classifier: 'Classifier model', classifierProvider: 'Provider', classifierModel: 'Model', hint: 'Leave both classifier fields blank to use keyword matching and the default route only.', add: 'Add route', remove: 'Remove', save: 'Save', saving: 'Saving…', saved: 'Saved', failed: 'Could not save. Check the values and try again.', loading: 'Loading settings…' },
-  zh: { stale: '配置已在别处更新，可放弃草稿并重新读取。', reload: '重新读取', unavailable: '宿主尚未提供模型路由配置。', title: '模型路由', description: '配置任务类型对应的模型路由。', routes: '路由规则', id: '路由 ID', label: '任务描述', provider: 'Provider', model: '模型', keywords: '关键词，逗号分隔', defaultRoute: '默认路由 ID', classifier: '分类器模型', classifierProvider: 'Provider', classifierModel: '模型', hint: '分类器两项都留空时，只使用关键词匹配和默认路由。', add: '新增路由', remove: '删除', save: '保存', saving: '保存中…', saved: '已保存', failed: '保存失败，请检查配置后重试。', loading: '正在读取设置…' },
+  // The bundle installs without selecting any upstream providers.
+  en: { chooseDefault: 'Choose a model for the default route and save to enable Auto.', stale: 'Settings changed elsewhere. Reload to discard this draft and edit the latest version.', reload: 'Reload', unavailable: 'The host has not exposed router settings.', title: 'Model router', description: 'Configure task-based model routing.', routes: 'Routing rules', id: 'Route ID', label: 'Task description', provider: 'Provider', model: 'Model', keywords: 'Keywords, comma-separated', defaultRoute: 'Default route ID', classifier: 'Classifier model', classifierProvider: 'Provider', classifierModel: 'Model', hint: 'Leave both classifier fields blank to use keyword matching and the default route only.', add: 'Add route', remove: 'Remove', save: 'Save', saving: 'Saving…', saved: 'Saved', failed: 'Could not save. Check the values and try again.', loading: 'Loading settings…' },
+  zh: { chooseDefault: '为默认路由选择模型并保存，即可启用 Auto。', stale: '配置已在别处更新，可放弃草稿并重新读取。', reload: '重新读取', unavailable: '宿主尚未提供模型路由配置。', title: '模型路由', description: '配置任务类型对应的模型路由。', routes: '路由规则', id: '路由 ID', label: '任务描述', provider: 'Provider', model: '模型', keywords: '关键词，逗号分隔', defaultRoute: '默认路由 ID', classifier: '分类器模型', classifierProvider: 'Provider', classifierModel: '模型', hint: '分类器两项都留空时，只使用关键词匹配和默认路由。', add: '新增路由', remove: '删除', save: '保存', saving: '保存中…', saved: '已保存', failed: '保存失败，请检查配置后重试。', loading: '正在读取设置…' },
 }
 const C = (tag, props, ...children) => React.createElement(tag, props, ...children)
 const styles = {
@@ -54,7 +55,7 @@ function RouterSettings({ t, form, loadModels }) {
       { op: 'set', path: ['routes'], value: draft.routes.map(r => ({ id: r.id.trim(), label: r.label.trim(), provider: r.provider.trim(), model: r.model.trim(), keywords: r.keywords.split(',').map(k => k.trim()).filter(Boolean) })) },
     ]
     const routes = ops[2].value
-    if (!routes.length || new Set(routes.map(r => r.id.toLowerCase())).size !== routes.length || routes.some(r => !r.id || !r.provider || !r.model || r.provider === 'auto-router') || (draft.defaultRoute && !routes.some(r => r.id === draft.defaultRoute)) || Boolean(draft.classifierProvider) !== Boolean(draft.classifierModel) || draft.classifierProvider === 'auto-router') { setStatus('failed'); return }
+    if (!routes.length || new Set(routes.map(r => r.id.toLowerCase())).size !== routes.length || routes.some(r => !r.id || Boolean(r.provider) !== Boolean(r.model) || r.provider === 'auto-router') || (draft.defaultRoute && !routes.some(r => r.id === draft.defaultRoute)) || Boolean(draft.classifierProvider) !== Boolean(draft.classifierModel) || draft.classifierProvider === 'auto-router') { setStatus('failed'); return }
     try {
       const ok = await form.mutate(ops, revision)
       if (ok) setRevision(form.getSnapshot().revision)
@@ -67,17 +68,18 @@ function RouterSettings({ t, form, loadModels }) {
   const stale = revision !== snapshot.revision
   const routes = draft.routes.map((r, i) => C('div', { key: i, style: styles.card },
     C('div', { style: styles.row }, field(t.id, r.id, v => editRoute(i, 'id', v), 'coding'), field(t.label, r.label, v => editRoute(i, 'label', v))),
-    C('div', { style: styles.row }, field(t.provider, r.provider, v => { editRoute(i, 'provider', v); editRoute(i, 'model', '') }, 'claude', groups), field(t.model, r.model, v => editRoute(i, 'model', v), 'claude-fable-5-2', groups.find(g => g.id === r.provider)?.models)),
+    C('div', { style: styles.row }, field(t.provider, r.provider, v => { editRoute(i, 'provider', v); editRoute(i, 'model', '') }, '', groups), field(t.model, r.model, v => editRoute(i, 'model', v), '', groups.find(g => g.id === r.provider)?.models)),
     field(t.keywords, r.keywords, v => editRoute(i, 'keywords', v)),
     C('button', { type: 'button', style: { ...styles.button, alignSelf: 'flex-start' }, 'aria-label': `${t.remove} ${r.id || i + 1}`, onClick: () => { setStatus(''); setDraft(d => ({ ...d, routes: d.routes.filter((_, n) => n !== i) })) } }, t.remove),
   ))
   return C('fieldset', { disabled: status === 'saving' || !snapshot.writable, style: { ...styles.root, border: 0, minWidth: 0, margin: 0 }, onChangeCapture: () => setStatus('') },
     C('p', { style: styles.hint }, t.description),
+    !(draft.routes.find(r => r.id === draft.defaultRoute) ?? draft.routes[0])?.model && C('p', { role: 'status', style: styles.hint }, t.chooseDefault),
     C('section', { style: styles.section }, C('h2', { style: styles.heading }, t.routes), ...routes,
       C('button', { type: 'button', style: { ...styles.button, alignSelf: 'flex-start' }, onClick: () => { setStatus(''); setDraft(d => ({ ...d, routes: [...d.routes, { id: '', label: '', provider: '', model: '', keywords: '' }] })) } }, t.add)),
     C('section', { style: styles.section }, field(t.defaultRoute, draft.defaultRoute, v => edit('defaultRoute', v), 'chat', draft.routes.filter(r => r.id).map(r => ({ id: r.id, name: r.label || r.id }))),
       C('h2', { style: styles.heading }, t.classifier),
-      C('div', { style: styles.row }, field(t.classifierProvider, draft.classifierProvider, v => { edit('classifierProvider', v); edit('classifierModel', '') }, 'spacemit', groups), field(t.classifierModel, draft.classifierModel, v => edit('classifierModel', v), 'glm-5.3-flash', groups.find(g => g.id === draft.classifierProvider)?.models)),
+      C('div', { style: styles.row }, field(t.classifierProvider, draft.classifierProvider, v => { edit('classifierProvider', v); edit('classifierModel', '') }, '', groups), field(t.classifierModel, draft.classifierModel, v => edit('classifierModel', v), '', groups.find(g => g.id === draft.classifierProvider)?.models)),
       C('div', { style: styles.hint }, t.hint)),
     stale ? C('p', { role: 'status' }, t.stale, ' ', C('button', { type: 'button', style: styles.button, onClick: () => { setDraft(null); setStatus('') } }, t.reload)) : null,
     C('div', { style: styles.toolbar }, C('button', { type: 'button', style: styles.primary, disabled: status === 'saving' || !snapshot.writable || revision !== snapshot.revision, onClick: save }, status === 'saving' ? t.saving : t.save),

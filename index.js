@@ -123,7 +123,7 @@ export function normalizeConfig(raw) {
     seen.add(id)
     const provider = str(get(e, 'provider'), '')
     const model = str(get(e, 'model'), '')
-    if (provider === '' || model === '') throw new Error(`model-router: route "${id}" needs provider and model`)
+    if ((provider === '') !== (model === '')) throw new Error(`model-router: route "${id}" needs provider and model`)
     if (provider === PROVIDER_ID) throw new Error(`model-router: route "${id}" cannot target providers/${PROVIDER_ID}`)
     const kw = get(e, 'keywords')
     return {
@@ -191,11 +191,12 @@ class RouterAdapter {
 
   async listModels(provider) {
     const s = this.getSettings()
+    if (!s.defaultRoute.model) return []
     return [{
       provider,
       id: s.modelId,
       name: s.modelName,
-      description: s.routes.map(r => `${r.id} → ${r.provider}/${r.model}`).join(', '),
+      description: s.routes.filter(r => r.model).map(r => `${r.id} → ${r.provider}/${r.model}`).join(', '),
       inputModalities: ['text', 'image'],
     }]
   }
@@ -227,7 +228,7 @@ class RouterAdapter {
     if (this.contextTokens !== undefined) return this.contextTokens
     const s = this.getSettings()
     let smallest
-    for (const r of s.routes) {
+    for (const r of s.routes.filter(r => r.model)) {
       let info
       try { info = await this.ctx.llm.resolveModelInfo(r.provider, r.model) } catch { return s.contextWindow }
       const w = info.context?.contextWindow
@@ -240,16 +241,18 @@ class RouterAdapter {
 
   async pickRoute(options) {
     const s = this.getSettings()
+    if (!s.defaultRoute.model) throw new Error('Model router: choose a model for the default route in Settings')
+    const routes = s.routes.filter(r => r.model)
     const text = lastUserText(options.messages)
     if (text === '') return s.defaultRoute
     const key = `${options.sessionId ?? ''}\u0000${hash(text)}`
     const cached = this.cache.get(key)
     if (cached !== undefined) {
-      const known = s.routes.find(r => r.id === cached)
+      const known = routes.find(r => r.id === cached)
       if (known) return known
     }
-    let route = matchKeywords(text, s.routes)
-    if (!route) route = await this.classify(text, s, options.signal)
+    let route = matchKeywords(text, routes)
+    if (!route) route = await this.classify(text, { ...s, routes }, options.signal)
     if (!route) route = s.defaultRoute
     this.remember(key, route.id)
     return route
@@ -300,9 +303,14 @@ export const inject = ['llm']
 
 export function apply(ctx, config) {
   const adapter = new RouterAdapter(ctx, normalizeConfig(config))
-  ctx.llm.registerAdapter([PROVIDER_ID], adapter)
+  const registration = ctx.llm.registerAdapter([PROVIDER_ID], adapter)
   ctx.on('loader/volatile-update', () => {
-    try { adapter.setSettings(normalizeConfig(config)) }
+    try {
+      const next = normalizeConfig(config)
+      if (JSON.stringify(next) === JSON.stringify(adapter.getSettings())) return
+      adapter.setSettings(next)
+      registration.replace([PROVIDER_ID])
+    }
     catch (error) { ctx.logger.warn(`model-router: ${error.message}`) }
   })
 }

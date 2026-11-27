@@ -8,13 +8,11 @@ message ──► keyword match ──► classifier model ──► default rou
 
 ## Install
 
-```
-npm install dsh-model-router
-```
-
-Or install directly from the DSH Plugins page.
+Add this repository as a Git source or a local directory in the DSH Desktop Plugins page.
 
 ## Configure
+
+Models are unset on first install. Select and save a model for the default route to expose Auto in the model picker. Other unconfigured routes are skipped.
 
 After installation, open **Settings → Model router** in DSH Desktop to configure routes, the default fallback, and the optional classifier. Changes take effect immediately without restart.
 

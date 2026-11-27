@@ -8,13 +8,11 @@
 
 ## 安装
 
-```
-npm install dsh-model-router
-```
-
-或在 DSH 插件页面直接安装。
+在 DSH Desktop 的插件页面添加本仓库的 Git 来源或本地目录。
 
 ## 配置
+
+首次安装时模型留空。为默认路由选择模型并保存后，模型选择器才会显示 Auto；其他未配置的路由会被跳过。
 
 安装后，在 DSH Desktop 的 **Settings → Model router** 页面配置路由规则、默认路由和可选的分类器。修改后无需重启即可生效。
 

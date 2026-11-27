@@ -57,10 +57,10 @@ function fakeHost(classifierReply) {
   const llm = {
     registerAdapter(providers, adapter) {
       calls.push({ providers, adapter })
-      return () => {}
+      return Object.assign(() => {}, { replace(routes) { assert.deepEqual(routes, providers) } })
     },
     resolveModelInfo(provider, model) {
-      const window = { claude: 200000, spacemit: 128000 }[provider]
+      const window = { 'provider-a': 200000, 'provider-b': 128000 }[provider]
       if (window === undefined) throw new Error(`no adapter registered for provider "${provider}"`)
       return Promise.resolve({ provider, id: model, name: model, context: { contextWindow: window } })
     },
@@ -89,11 +89,11 @@ async function collect(iterable) {
 const host = fakeHost('design')
 apply(host.ctx, {
   defaultRoute: 'chat',
-  classifier: { provider: 'spacemit', model: 'flash' },
+  classifier: { provider: 'provider-b', model: 'flash' },
   routes: [
-    { id: 'coding', label: 'code', provider: 'claude', model: 'coder', keywords: ['refactor'] },
-    { id: 'design', label: 'design', provider: 'spacemit', model: 'thinker' },
-    { id: 'chat', label: 'chat', provider: 'spacemit', model: 'talker' },
+    { id: 'coding', label: 'code', provider: 'provider-a', model: 'coder', keywords: ['refactor'] },
+    { id: 'design', label: 'design', provider: 'provider-b', model: 'thinker' },
+    { id: 'chat', label: 'chat', provider: 'provider-b', model: 'talker' },
   ],
 })
 
@@ -107,14 +107,14 @@ const models = await adapter.listModels('auto-router')
 assert.equal(models.length, 1)
 assert.equal(models[0].id, 'auto')
 assert.equal(models[0].provider, 'auto-router')
-assert.match(models[0].description, /coding → claude\/coder/)
+assert.match(models[0].description, /coding → provider-a\/coder/)
 
 // Smallest target context window wins; the picker must never over-claim capacity.
 assert.equal((await adapter.resolveModel('auto-router', 'auto')).context.contextWindow, 128000)
 
 // Forwarded route + chunks come straight from the target call.
 const forwarded = await collect(adapter.stream({ provider: 'auto-router', model: 'auto', messages: [{ role: 'user', content: [{ type: 'text', text: 'please refactor this' }] }] }))
-assert.equal(host.calls.at(-1).forwarded.provider, 'claude')
+assert.equal(host.calls.at(-1).forwarded.provider, 'provider-a')
 assert.equal(host.calls.at(-1).forwarded.model, 'coder')
 assert.equal(forwarded.at(-1).reason.kind, 'stop')
 assert.equal(forwarded.at(0).text, 'hello from target')
@@ -123,30 +123,47 @@ assert.equal(forwarded.at(0).text, 'hello from target')
 const chatty = [{ role: 'user', content: [{ type: 'text', text: 'hi there' }] }]
 await collect(adapter.stream({ provider: 'auto-router', model: 'auto', sessionId: 's1', messages: chatty }))
 const afterClassifier = host.calls.length
-assert.equal(host.calls.at(-1).forwarded.provider, 'spacemit')
+assert.equal(host.calls.at(-1).forwarded.provider, 'provider-b')
 assert.equal(host.calls.at(-1).forwarded.model, 'thinker')
 await collect(adapter.stream({ provider: 'auto-router', model: 'auto', sessionId: 's1', messages: chatty }))
 assert.equal(host.calls.length, afterClassifier + 1, 'the second step of one message must not re-classify')
 
 // A dead classifier still routes, to the default route.
 const broken = fakeHost('?')
-apply(broken.ctx, { defaultRoute: 'chat', classifier: { provider: 'spacemit', model: 'flash' }, routes: [
-  { id: 'chat', provider: 'spacemit', model: 'talker' },
+apply(broken.ctx, { defaultRoute: 'chat', classifier: { provider: 'provider-b', model: 'flash' }, routes: [
+  { id: 'chat', provider: 'provider-b', model: 'talker' },
 ] })
 await collect(broken.calls[0].adapter.stream({ provider: 'auto-router', model: 'auto', messages: [{ role: 'user', content: [{ type: 'text', text: 'hi' }] }] }))
 assert.equal(broken.calls.at(-1).forwarded.model, 'talker')
 
 const { Config } = await import('../index.js')
-assert.equal(normalizeConfig(Config({ routes: [{ id: 'chat', provider: 'spacemit', model: 'talker' }] })).defaultRoute.id, 'chat')
+assert.equal(normalizeConfig(Config({ routes: [{ id: 'chat', provider: 'provider-b', model: 'talker' }] })).defaultRoute.id, 'chat')
 const live = fakeHost('?')
-let liveRoutes = [{ id: 'chat', provider: 'spacemit', model: 'before' }]
+let liveRoutes = [{ id: 'chat', provider: 'provider-b', model: 'before' }]
 apply(live.ctx, { routes: { get: () => liveRoutes } })
 const liveAdapter = live.calls[0].adapter
 await collect(liveAdapter.stream({ messages: chatty }))
 assert.equal(live.calls.at(-1).forwarded.model, 'before')
-liveRoutes = [{ id: 'chat', provider: 'spacemit', model: 'after' }]
+liveRoutes = [{ id: 'chat', provider: 'provider-b', model: 'after' }]
 live.ctx.update()
 await collect(liveAdapter.stream({ messages: chatty }))
 assert.equal(live.calls.at(-1).forwarded.model, 'after')
+
+const fresh = fakeHost('?')
+const provision = Config({ routes: [{ id: 'build-test', provider: '', model: '' }, { id: 'chat', provider: '', model: '' }], defaultRoute: 'chat' })
+apply(fresh.ctx, provision)
+const freshAdapter = fresh.calls[0].adapter
+assert.deepEqual(await freshAdapter.listModels('auto-router'), [])
+await assert.rejects(collect(freshAdapter.stream({ messages: chatty })), /choose a model/)
+assert.equal(fresh.calls.length, 1)
+let setupRoutes = [{ id: 'build-test', provider: '', model: '', keywords: ['build'] }, { id: 'chat', provider: '', model: '' }]
+const setup = fakeHost('?')
+apply(setup.ctx, { defaultRoute: 'chat', routes: { get: () => setupRoutes } })
+const setupAdapter = setup.calls[0].adapter
+setupRoutes = [setupRoutes[0], { id: 'chat', provider: 'provider-b', model: 'talker' }]
+setup.ctx.update()
+assert.equal((await setupAdapter.listModels('auto-router'))[0].id, 'auto')
+await collect(setupAdapter.stream({ messages: [{ role: 'user', content: 'build' }] }))
+assert.equal(setup.calls.at(-1).forwarded.model, 'talker')
 
 console.log('model-router self-check: ok')

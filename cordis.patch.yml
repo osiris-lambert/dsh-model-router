@@ -17,7 +17,7 @@
             label: Writing, reading, debugging, or refactoring code
             provider: ""
             model: ""
-            keywords: [code, coding, bug, debug, refactor, function, test]
+            keywords: [code, coding, bug, debug, refactor, function, 写代码, 调试]
           - id: design
             label: Solution or architecture design, plans, tradeoffs
             provider: ""
@@ -27,7 +27,7 @@
             label: Build, deploy, run tests, verify environments across local or remote servers
             provider: ""
             model: ""
-            keywords: [build, deploy, test, ci, run, verify, environment, server, ssh, shell, docker]
+            keywords: [build, deploy, test, verify environment, 构建, 测试, 验证环境]
           - id: chat
             label: Everyday conversation, quick questions, explanations
             provider: ""
