@@ -17,6 +17,9 @@ const z = requireFromDsh('@deepseek-ai/schemastery')
 const PROVIDER_ID = 'auto-router'
 const CLASSIFIER_PURPOSE = 'model-router-classify'
 const CACHE_LIMIT = 64
+const CLASSIFIER_COOLDOWN = 60_000
+const AUDIT_LIMIT = 200
+const AUDIT_PATH = '/api/model-router/audit'
 
 // ---------------------------------------------------------------- pure helpers
 
@@ -167,6 +170,8 @@ class RouterAdapter {
     this.settings = settings
     this.cache = new Map()
     this.contextTokens = undefined
+    this.classifierRetryAt = 0
+    this.audit = []
   }
 
   getSettings() {
@@ -177,6 +182,7 @@ class RouterAdapter {
     this.settings = settings
     this.cache.clear()
     this.contextTokens = undefined
+    this.classifierRetryAt = 0
   }
 
   providerInfo(provider) {
@@ -217,11 +223,21 @@ class RouterAdapter {
   }
 
   async *stream(options) {
-    const route = await this.pickRoute(options)
+    const { route, entry } = await this.pickRoute(options)
     this.ctx.logger.info(`model-router: ${route.id} → ${route.provider}/${route.model}`)
     const fwd = { ...options, provider: route.provider, model: route.model }
     delete fwd.reasoningEffort
-    yield* this.ctx.llm.stream(fwd)
+    try {
+      for await (const chunk of this.ctx.llm.stream(fwd)) {
+        if (chunk.type === 'finish' && chunk.reason.kind === 'error') {
+          entry.targetError = auditError(chunk.reason.failure)
+        }
+        yield chunk
+      }
+    } catch (error) {
+      entry.targetError = auditError(error)
+      throw error
+    }
   }
 
   async contextWindow() {
@@ -244,18 +260,41 @@ class RouterAdapter {
     if (!s.defaultRoute.model) throw new Error('Model router: choose a model for the default route in Settings')
     const routes = s.routes.filter(r => r.model)
     const text = lastUserText(options.messages)
-    if (text === '') return s.defaultRoute
-    const key = `${options.sessionId ?? ''}\u0000${hash(text)}`
-    const cached = this.cache.get(key)
-    if (cached !== undefined) {
-      const known = routes.find(r => r.id === cached)
-      if (known) return known
+    const entry = { at: new Date().toISOString(), session: String(options.sessionId ?? ''), source: 'default', route: s.defaultRoute.id, model: `${s.defaultRoute.provider}/${s.defaultRoute.model}` }
+    let route = s.defaultRoute
+    if (text !== '') {
+      const key = `${options.sessionId ?? ''}\u0000${hash(text)}`
+      const cached = this.cache.get(key)
+      const known = cached === undefined ? undefined : routes.find(r => r.id === cached)
+      if (known) {
+        route = known
+        entry.source = 'cache'
+      } else {
+        const matched = matchKeywords(text, routes)
+        if (matched) {
+          route = matched
+          entry.source = 'keyword'
+        } else {
+          const verdict = await this.classify(text, s, routes, options.signal)
+          if (verdict.route) route = verdict.route
+          entry.source = verdict.route ? 'classifier' : 'default'
+          if (verdict.result) entry.reply = verdict.result
+          if (verdict.result && s.classifier) entry.classifier = s.classifier.provider + '/' + s.classifier.model
+          if (verdict.error) entry.error = verdict.error
+        }
+        if (!entry.error && entry.reply !== 'cooldown' && this.getSettings() === s) this.remember(key, route.id)
+      }
+      entry.route = route.id
+      entry.model = `${route.provider}/${route.model}`
     }
-    let route = matchKeywords(text, routes)
-    if (!route) route = await this.classify(text, { ...s, routes }, options.signal)
-    if (!route) route = s.defaultRoute
-    this.remember(key, route.id)
-    return route
+    this.record(entry)
+    return { route, entry }
+  }
+
+  /** Keep the newest decisions so the audit tool and settings view can inspect them. */
+  record(entry) {
+    if (this.audit.length >= AUDIT_LIMIT) this.audit.shift()
+    this.audit.push(entry)
   }
 
   remember(key, id) {
@@ -263,13 +302,15 @@ class RouterAdapter {
     this.cache.set(key, id)
   }
 
-  async classify(text, s, signal) {
-    if (!s.classifier) return undefined
+  async classify(text, s, routes, signal) {
+    if (!s.classifier) return {}
+    // A classifier that just failed would repeat the same failure on every message.
+    if (Date.now() < this.classifierRetryAt) return { result: 'cooldown' }
     const { provider, model } = s.classifier
     const prompt = [
       'Classify the user message into exactly one category id.',
       'Categories:',
-      ...s.routes.map(r => `- ${r.id}: ${r.label}`),
+      ...routes.map(r => `- ${r.id}: ${r.label}`),
       `Answer with one id from that list and nothing else. When unsure, answer ${s.defaultRoute.id}.`,
       '',
       'User message:',
@@ -285,15 +326,61 @@ class RouterAdapter {
       })) {
         if (chunk.type === 'text-delta') reply += chunk.text
         else if (chunk.type === 'finish' && chunk.reason.kind === 'error') {
-          this.ctx.logger.warn(`model-router: classifier failed: ${chunk.reason.failure.message}`)
-          return undefined
+          return this.classifierFailed(s, auditError(chunk.reason.failure))
         }
       }
     } catch (e) {
-      this.ctx.logger.warn(`model-router: classifier call failed: ${e instanceof Error ? e.message : String(e)}`)
-      return undefined
+      return this.classifierFailed(s, auditError(e))
     }
-    return parseCategory(reply, s.routes)
+    if (reply.trim() === '') return this.classifierFailed(s, 'EMPTY_RESPONSE')
+    const route = parseCategory(reply, routes)
+    return { route, result: route?.id ?? 'unrecognized' }
+  }
+
+  classifierFailed(settings, error) {
+    if (this.getSettings() === settings) this.classifierRetryAt = Date.now() + CLASSIFIER_COOLDOWN
+    this.ctx.logger.warn('model-router: classifier failed, using the default route (' + error + ')')
+    return { error, result: 'failed' }
+  }
+}
+
+// Keep structured error codes and numeric upstream codes without copying raw provider payloads.
+function auditError(error) {
+  const code = String(error?.code ?? '')
+  const message = String(error?.message ?? '')
+  const upstream = message.match(/(?:["']?code["']?\s*[:=]?\s*["']?|HTTP\s+)(\d{3,8})\b/gi)
+  const numbers = upstream?.map(value => value.match(/\d+$/)[0]) ?? []
+  const safeCode = /^(?:[A-Z][A-Z0-9_]{1,39}|\d{3,8})$/.test(code) ? code : 'UNKNOWN'
+  return [...new Set([safeCode, ...numbers])].join(' ')
+}
+
+function registerAuditRoute(ctx, adapter) {
+  try {
+    ctx.connection.fetch?.register({
+      path: AUDIT_PATH,
+      methods: ['GET'],
+      requestBody: 'buffered',
+      async fetch(request) {
+        const params = new URL(request.url).searchParams
+        const rows = params.get('errors') === '1'
+          ? adapter.audit.filter(row => row.error || row.targetError)
+          : adapter.audit
+        const headers = { 'Cache-Control': 'no-store' }
+        if (params.get('format') === 'jsonl') {
+          return new Response(rows.map(row => JSON.stringify(row) + '\n').join(''), {
+            headers: {
+              ...headers,
+              'Content-Type': 'application/x-ndjson; charset=utf-8',
+              'Content-Disposition': 'attachment; filename="model-router-audit.jsonl"',
+            },
+          })
+        }
+        return Response.json(rows, { headers })
+      },
+    })
+    ctx.logger.info(`model-router: audit route registered at ${AUDIT_PATH}`)
+  } catch (error) {
+    ctx.logger.warn(`model-router: audit route unavailable: ${error instanceof Error ? error.message : String(error)}`)
   }
 }
 
@@ -304,6 +391,7 @@ export const inject = ['llm']
 export function apply(ctx, config) {
   const adapter = new RouterAdapter(ctx, normalizeConfig(config))
   const registration = ctx.llm.registerAdapter([PROVIDER_ID], adapter)
+  ctx.inject(['connection'], scope => registerAuditRoute(scope, adapter))
   ctx.on('loader/volatile-update', () => {
     try {
       const next = normalizeConfig(config)

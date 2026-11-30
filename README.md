@@ -71,6 +71,10 @@ Each route supports:
 | `model` | Model id within that provider |
 | `keywords` | Comma-separated strings; any match routes here |
 
+## Audit trail
+
+Open **Settings → Model router → Routing audit**. Refresh to see the latest 200 routing requests in this Host process, including session IDs, classification results, target models, and classifier or target error codes. The Errors only filter applies to the table and JSONL download. Audit records omit message bodies and raw provider errors.
+
 ## Limits
 
 - The session log and usage table record the proxy route (`auto-router/auto`); the concrete model appears only in the log line.

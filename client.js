@@ -4,8 +4,8 @@ const { useState, useEffect, useCallback, useSyncExternalStore } = React
 const NS = 'model-router'
 const COPY = {
   // The bundle installs without selecting any upstream providers.
-  en: { chooseDefault: 'Choose a model for the default route and save to enable Auto.', stale: 'Settings changed elsewhere. Reload to discard this draft and edit the latest version.', reload: 'Reload', unavailable: 'The host has not exposed router settings.', title: 'Model router', description: 'Configure task-based model routing.', routes: 'Routing rules', id: 'Route ID', label: 'Task description', provider: 'Provider', model: 'Model', keywords: 'Keywords, comma-separated', defaultRoute: 'Default route ID', classifier: 'Classifier model', classifierProvider: 'Provider', classifierModel: 'Model', hint: 'Leave both classifier fields blank to use keyword matching and the default route only.', add: 'Add route', remove: 'Remove', save: 'Save', saving: 'Saving…', saved: 'Saved', failed: 'Could not save. Check the values and try again.', loading: 'Loading settings…' },
-  zh: { chooseDefault: '为默认路由选择模型并保存，即可启用 Auto。', stale: '配置已在别处更新，可放弃草稿并重新读取。', reload: '重新读取', unavailable: '宿主尚未提供模型路由配置。', title: '模型路由', description: '配置任务类型对应的模型路由。', routes: '路由规则', id: '路由 ID', label: '任务描述', provider: 'Provider', model: '模型', keywords: '关键词，逗号分隔', defaultRoute: '默认路由 ID', classifier: '分类器模型', classifierProvider: 'Provider', classifierModel: '模型', hint: '分类器两项都留空时，只使用关键词匹配和默认路由。', add: '新增路由', remove: '删除', save: '保存', saving: '保存中…', saved: '已保存', failed: '保存失败，请检查配置后重试。', loading: '正在读取设置…' },
+  en: { audit: 'Routing audit', auditHint: 'Latest 200 routing requests in the current host process.', auditRefresh: 'Refresh', auditExport: 'Export JSONL', auditErrors: 'Errors only', auditTime: 'Time', auditSession: 'Session', auditSource: 'Decision', auditRoute: 'Route', auditModel: 'Target model', auditClassifier: 'Classifier model', auditReply: 'Classification result', auditError: 'Classifier error', auditTargetError: 'Target error', auditEmpty: 'No routing decisions yet.', auditFailed: 'Could not load audit records.', chooseDefault: 'Choose a model for the default route and save to enable Auto.', stale: 'Settings changed elsewhere. Reload to discard this draft and edit the latest version.', reload: 'Reload', unavailable: 'The host has not exposed router settings.', title: 'Model router', description: 'Configure task-based model routing.', routes: 'Routing rules', id: 'Route ID', label: 'Task description', provider: 'Provider', model: 'Model', keywords: 'Keywords, comma-separated', defaultRoute: 'Default route ID', classifier: 'Classifier model', classifierProvider: 'Provider', classifierModel: 'Model', hint: 'Leave both classifier fields blank to use keyword matching and the default route only.', add: 'Add route', remove: 'Remove', save: 'Save', saving: 'Saving…', saved: 'Saved', failed: 'Could not save. Check the values and try again.', loading: 'Loading settings…' },
+  zh: { audit: '路由审计', auditHint: '显示当前宿主进程最近 200 次路由请求。', auditRefresh: '刷新', auditExport: '导出 JSONL', auditErrors: '仅看错误', auditTime: '时间', auditSession: '会话', auditSource: '判定方式', auditRoute: '路由', auditModel: '目标模型', auditClassifier: '分类器模型', auditReply: '分类结果', auditError: '分类器错误', auditTargetError: '目标模型错误', auditEmpty: '暂无路由记录。', auditFailed: '读取审计记录失败。', chooseDefault: '为默认路由选择模型并保存，即可启用 Auto。', stale: '配置已在别处更新，可放弃草稿并重新读取。', reload: '重新读取', unavailable: '宿主尚未提供模型路由配置。', title: '模型路由', description: '配置任务类型对应的模型路由。', routes: '路由规则', id: '路由 ID', label: '任务描述', provider: 'Provider', model: '模型', keywords: '关键词，逗号分隔', defaultRoute: '默认路由 ID', classifier: '分类器模型', classifierProvider: 'Provider', classifierModel: '模型', hint: '分类器两项都留空时，只使用关键词匹配和默认路由。', add: '新增路由', remove: '删除', save: '保存', saving: '保存中…', saved: '已保存', failed: '保存失败，请检查配置后重试。', loading: '正在读取设置…' },
 }
 const C = (tag, props, ...children) => React.createElement(tag, props, ...children)
 const styles = {
@@ -22,6 +22,53 @@ const styles = {
   primary: { border: 0, borderRadius: 7, padding: '8px 16px', color: 'var(--dsw-alias-on-accent, #fff)', background: 'var(--dsw-alias-accent, #2563eb)', cursor: 'pointer', font: 'inherit' },
   hint: { fontSize: 12, color: 'var(--dsw-alias-label-secondary, #888)' },
 }
+function AuditTable({ rows, t }) {
+  const cell = { padding: 6, borderBottom: '1px solid var(--dsw-alias-border, #ddd)', maxWidth: 240, overflowWrap: 'anywhere', verticalAlign: 'top' }
+  const headings = [t.auditTime, t.auditSession, t.auditSource, t.auditRoute, t.auditModel, t.auditClassifier, t.auditReply, t.auditError, t.auditTargetError]
+  return C('div', { style: { overflowX: 'auto' } }, C('table', { style: { width: '100%', borderCollapse: 'collapse', fontSize: 12 } },
+    C('thead', null, C('tr', null, ...headings.map(x => C('th', { key: x, style: { ...cell, textAlign: 'left' } }, x)))),
+    C('tbody', null, ...rows.map((row, i) => C('tr', { key: `${row.at}-${i}` }, ...[row.at, row.session, row.source, row.route, row.model, row.classifier, row.reply, row.error, row.targetError].map((x, j) => C('td', { key: j, style: cell }, x || '—')))))))
+}
+const auditUrl = '/api/model-router/audit'
+
+function AuditPanel({ t }) {
+  const [rows, setRows] = useState([])
+  const [errorsOnly, setErrorsOnly] = useState(false)
+  const [revision, setRevision] = useState(0)
+  const [status, setStatus] = useState('loading')
+  const [failure, setFailure] = useState('')
+  useEffect(() => {
+    const controller = new AbortController()
+    setStatus('loading')
+    setFailure('')
+    fetch(auditUrl, { credentials: 'same-origin', cache: 'no-store', signal: controller.signal })
+      .then(async response => {
+        if (!response.ok) throw new Error(`HTTP ${response.status} ${(await response.text()).slice(0, 120)}`)
+        const data = await response.json()
+        if (!Array.isArray(data)) throw new Error(`unexpected body: ${JSON.stringify(data).slice(0, 120)}`)
+        if (!controller.signal.aborted) { setRows(data.reverse()); setStatus('ready') }
+      })
+      .catch(error => {
+        if (controller.signal.aborted) return
+        setFailure(`${auditUrl} — ${error instanceof Error ? error.message : String(error)}`)
+        setStatus('failed')
+      })
+    return () => controller.abort()
+  }, [revision])
+  const visible = errorsOnly ? rows.filter(row => row.error || row.targetError) : rows
+  return C('section', { style: styles.section },
+    C('h2', { style: styles.heading }, t.audit),
+    C('p', { style: styles.hint }, t.auditHint),
+    C('div', { style: { ...styles.toolbar, flexWrap: 'wrap' } },
+      C('button', { type: 'button', style: styles.button, disabled: status === 'loading', onClick: () => setRevision(value => value + 1) }, t.auditRefresh),
+      C('label', { style: styles.hint }, C('input', { type: 'checkbox', checked: errorsOnly, onChange: e => setErrorsOnly(e.target.checked) }), ' ', t.auditErrors),
+      status === 'ready' && visible.length > 0 ? C('a', { href: auditUrl + '?format=jsonl' + (errorsOnly ? '&errors=1' : ''), download: 'model-router-audit.jsonl', style: styles.button }, t.auditExport) : null),
+    status === 'loading' ? C('p', { role: 'status', style: styles.hint }, t.loading) : null,
+    status === 'failed' ? C('p', { role: 'alert' }, t.auditFailed, failure ? C('code', { style: { ...styles.hint, display: 'block', marginTop: 4 } }, failure) : null) : null,
+    status === 'ready' ? (visible.length ? C(AuditTable, { rows: visible, t }) : C('p', { style: styles.hint }, t.auditEmpty)) : null,
+  )
+}
+
 function RouterSettings({ t, form, loadModels }) {
   const snapshot = useSyncExternalStore(useCallback(fn => form.subscribe(fn), [form]), useCallback(() => form.getSnapshot(), [form]))
   const values = snapshot.value
@@ -77,7 +124,7 @@ function RouterSettings({ t, form, loadModels }) {
     !(draft.routes.find(r => r.id === draft.defaultRoute) ?? draft.routes[0])?.model && C('p', { role: 'status', style: styles.hint }, t.chooseDefault),
     C('section', { style: styles.section }, C('h2', { style: styles.heading }, t.routes), ...routes,
       C('button', { type: 'button', style: { ...styles.button, alignSelf: 'flex-start' }, onClick: () => { setStatus(''); setDraft(d => ({ ...d, routes: [...d.routes, { id: '', label: '', provider: '', model: '', keywords: '' }] })) } }, t.add)),
-    C('section', { style: styles.section }, field(t.defaultRoute, draft.defaultRoute, v => edit('defaultRoute', v), 'chat', draft.routes.filter(r => r.id).map(r => ({ id: r.id, name: r.label || r.id }))),
+    C('section', { style: styles.section }, field(t.defaultRoute, draft.defaultRoute, v => edit('defaultRoute', v), 'chat', draft.routes.filter(r => r.id).map(r => ({ id: r.id, name: r.label ? `${r.id} — ${r.label}` : r.id }))),
       C('h2', { style: styles.heading }, t.classifier),
       C('div', { style: styles.row }, field(t.classifierProvider, draft.classifierProvider, v => { edit('classifierProvider', v); edit('classifierModel', '') }, '', groups), field(t.classifierModel, draft.classifierModel, v => edit('classifierModel', v), '', groups.find(g => g.id === draft.classifierProvider)?.models)),
       C('div', { style: styles.hint }, t.hint)),
@@ -94,9 +141,12 @@ exports.apply = function apply(ctx) {
   ctx.effect(() => ctx.locale.register(NS, { en: COPY.en, zh: COPY.zh }), 'model-router settings locale')
   const form = ctx.configForms.get(NS)
   const loadModels = () => ctx.remote.session.modelCatalog()
-  const Section = props => C(RouterSettings, {
-    t: Object.fromEntries(Object.keys(COPY.en).map(key => [key, (props.t ?? t)(key)])), form, loadModels,
-  })
+  const Section = props => {
+    const copy = Object.fromEntries(Object.keys(COPY.en).map(key => [key, (props.t ?? t)(key)]))
+    return C(React.Fragment, null,
+      C(RouterSettings, { t: copy, form, loadModels }),
+      C('div', { style: styles.root }, C(AuditPanel, { t: copy })))
+  }
   ctx.slots.inject('settings.section', () => ctx.slots.register({
     name: 'settings.section', id: NS, order: 1000, locale: NS,
     label: () => t('title'),

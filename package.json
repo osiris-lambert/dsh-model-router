@@ -1,6 +1,6 @@
 {
   "name": "dsh-model-router",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "An LLM provider that classifies each user message and forwards it to the model you configured for that task. Routing uses keyword matching, an optional classifier model, and a fallback default — all configurable in Settings.",
   "type": "module",
   "license": "MIT",

@@ -52,7 +52,7 @@ assert.equal(sparse.contextWindow, 131072)
 // ---- adapter contract over a fake ctx.llm ----
 
 /** Fake host: records forwarded calls, answers the classifier, reports fixed context windows. */
-function fakeHost(classifierReply) {
+function fakeHost(classifierReply, classifierMode) {
   const calls = []
   const llm = {
     registerAdapter(providers, adapter) {
@@ -67,6 +67,11 @@ function fakeHost(classifierReply) {
     async *stream(options) {
       calls.push({ forwarded: options })
       if (options.purpose === 'model-router-classify') {
+        if (classifierMode === 'throw') throw new Error('HTTP 400: {"code":4001}')
+        if (classifierMode === 'error') {
+          yield { type: 'finish', reason: { kind: 'error', failure: { code: 'HTTP_400', message: 'code 4001' } } }
+          return
+        }
         yield { type: 'block-start', index: 0, blockType: 'text' }
         yield { type: 'text-delta', index: 0, text: classifierReply }
         yield { type: 'finish', reason: { kind: 'stop' } }
@@ -76,8 +81,11 @@ function fakeHost(classifierReply) {
       yield { type: 'finish', reason: { kind: 'stop' } }
     },
   }
-  const ctx = { llm, on(_event, callback) { this.update = callback }, logger: { info() {}, warn() {} } }
-  return { ctx, calls }
+  let route
+  const connection = { fetch: { register(value) { route = value } } }
+  const ctx = { llm, connection, inject(deps, callback) { if (deps.every(dep => ctx[dep])) callback(ctx) }, on(_event, callback) { this.update = callback }, logger: { info() {}, warn() {} } }
+  const audit = query => route.fetch(new Request('http://localhost' + route.path + query))
+  return { ctx, calls, audit }
 }
 
 async function collect(iterable) {
@@ -135,6 +143,76 @@ apply(broken.ctx, { defaultRoute: 'chat', classifier: { provider: 'provider-b', 
 ] })
 await collect(broken.calls[0].adapter.stream({ provider: 'auto-router', model: 'auto', messages: [{ role: 'user', content: [{ type: 'text', text: 'hi' }] }] }))
 assert.equal(broken.calls.at(-1).forwarded.model, 'talker')
+
+// A classifier that rejects the call or reports a failure must not fail the turn either.
+for (const mode of ['throw', 'error']) {
+  const dying = fakeHost('', mode)
+  apply(dying.ctx, { defaultRoute: 'chat', classifier: { provider: 'provider-b', model: 'flash' }, routes: [
+    { id: 'coding', provider: 'provider-a', model: 'coder', keywords: ['refactor'] },
+    { id: 'chat', provider: 'provider-b', model: 'talker' },
+  ] })
+  const chunks = await collect(dying.calls[0].adapter.stream({ provider: 'auto-router', model: 'auto', messages: [{ role: 'user', content: [{ type: 'text', text: 'hi' }] }] }))
+  assert.equal(dying.calls.at(-1).forwarded.model, 'talker', `classifier ${mode} must fall back to the default route`)
+  assert.equal(chunks.at(-1).reason.kind, 'stop', `classifier ${mode} must not surface its own failure`)
+}
+
+// A classifier that just failed is not asked again on the next message.
+const cooling = fakeHost('', 'error')
+apply(cooling.ctx, { defaultRoute: 'chat', classifier: { provider: 'provider-b', model: 'flash' }, routes: [
+  { id: 'chat', provider: 'provider-b', model: 'talker' },
+] })
+const coolingAdapter = cooling.calls[0].adapter
+await collect(coolingAdapter.stream({ messages: [{ role: 'user', content: 'first question' }] }))
+const afterFirst = cooling.calls.length
+await collect(coolingAdapter.stream({ messages: [{ role: 'user', content: 'second question' }] }))
+assert.equal(cooling.calls.length, afterFirst + 1, 'a failed classifier must not be retried immediately')
+
+// Every decision is auditable: how it was reached, and what the classifier said.
+assert.equal(adapter.audit.length, 3)
+assert.deepEqual(adapter.audit.map(row => [row.source, row.route, row.model]), [
+  ['keyword', 'coding', 'provider-a/coder'],
+  ['classifier', 'design', 'provider-b/thinker'],
+  ['cache', 'design', 'provider-b/thinker'],
+])
+assert.equal(adapter.audit[1].reply, 'design')
+assert.equal(adapter.audit[1].error, undefined)
+assert.equal(adapter.audit[1].classifier, 'provider-b/flash')
+assert.doesNotMatch(JSON.stringify(await (await host.audit('')).json()), /hi there/)
+
+// A classifier failure is audited with its reason so the tool can filter errors.
+const failed = fakeHost('', 'error')
+apply(failed.ctx, { defaultRoute: 'chat', classifier: { provider: 'provider-b', model: 'flash' }, routes: [
+  { id: 'chat', provider: 'provider-b', model: 'talker' },
+] })
+const failedAdapter = failed.calls[0].adapter
+await collect(failedAdapter.stream({ messages: [{ role: 'user', content: 'hi' }] }))
+assert.equal(failedAdapter.audit.at(-1).source, 'default')
+assert.match(failedAdapter.audit.at(-1).error, /4001/)
+
+// Errors distinguish classification failure from a failed target call.
+const originalStream = failed.ctx.llm.stream
+failed.ctx.llm.stream = async function* (options) {
+  if (options.model === 'talker') {
+    yield { type: 'finish', reason: { kind: 'error', failure: { code: 'HTTP_400', message: 'code 4002, api_key=private' } } }
+  } else {
+    yield* originalStream(options)
+  }
+}
+const targetChunks = await collect(failedAdapter.stream({ messages: [{ role: 'user', content: 'second question' }] }))
+assert.equal(targetChunks.at(-1).reason.kind, 'error')
+const errorsOnly = await (await failed.audit('?errors=1')).json()
+assert.equal(errorsOnly.length, 2)
+assert.match(errorsOnly[0].error, /4001/)
+assert.equal(errorsOnly[1].reply, 'cooldown')
+assert.equal(errorsOnly[1].route, 'chat')
+assert.match(errorsOnly[1].targetError, /4002/)
+assert.deepEqual(await (await host.audit('?errors=1')).json(), [])
+const exported = await failed.audit('?format=jsonl&errors=1')
+assert.match(exported.headers.get('Content-Disposition'), /attachment/)
+assert.equal(exported.headers.get('Cache-Control'), 'no-store')
+const jsonl = await exported.text()
+assert.doesNotMatch(jsonl, /api_key|private|second question/)
+assert.deepEqual(jsonl.trim().split('\n').map(JSON.parse), errorsOnly)
 
 const { Config } = await import('../index.js')
 assert.equal(normalizeConfig(Config({ routes: [{ id: 'chat', provider: 'provider-b', model: 'talker' }] })).defaultRoute.id, 'chat')
