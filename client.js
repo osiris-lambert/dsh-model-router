@@ -1,4 +1,4 @@
-window.__ModuleLoader__.load({ id: '@osiris-lambert/dsh-model-router', factory: (require) => { var module = { exports: {} }; var exports = module.exports;
+window.__ModuleLoader__.load({ id: '@osirislambert/dsh-model-router', factory: (require) => { var module = { exports: {} }; var exports = module.exports;
 const React = require('react')
 const { useState, useEffect, useCallback, useSyncExternalStore } = React
 const NS = 'model-router'
@@ -152,7 +152,7 @@ exports.apply = function apply(ctx) {
     label: () => t('title'),
   }, Section))
   ctx.slots.inject('plugins.bundle.config', () => ctx.slots.register({
-    name: 'plugins.bundle.config', key: '@osiris-lambert/dsh-model-router', locale: NS,
+    name: 'plugins.bundle.config', key: '@osirislambert/dsh-model-router', locale: NS,
   }, Section))
 }
 return module.exports; } });

@@ -1,5 +1,5 @@
 {
-  "name": "@osiris-lambert/dsh-model-router",
+  "name": "@osirislambert/dsh-model-router",
   "publishConfig": {
     "access": "public",
     "registry": "https://registry.npmjs.org/"

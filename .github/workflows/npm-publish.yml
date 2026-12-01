@@ -22,6 +22,6 @@ jobs:
           node-version: '24'
           registry-url: https://registry.npmjs.org/
           package-manager-cache: false
-      - run: node -e "require('node:assert/strict').equal(require('./package.json').name, '@osiris-lambert/dsh-model-router')"
+      - run: node -e "require('node:assert/strict').equal(require('./package.json').name, '@osirislambert/dsh-model-router')"
       - run: npm run check
       - run: npm publish --access public --tag latest
