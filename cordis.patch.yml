@@ -4,7 +4,7 @@
 # Leave provider and model blank (empty string) if you haven't decided yet.
 - insert:
     - id: model-router
-      name: dsh-model-router
+      name: '@osiris-lambert/dsh-model-router'
       config:
         defaultRoute: chat
         # Optional: a fast, cheap model that classifies messages.

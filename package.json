@@ -1,5 +1,9 @@
 {
-  "name": "dsh-model-router",
+  "name": "@osiris-lambert/dsh-model-router",
+  "publishConfig": {
+    "access": "public",
+    "registry": "https://registry.npmjs.org/"
+  },
   "version": "0.1.1",
   "description": "An LLM provider that classifies each user message and forwards it to the model you configured for that task. Routing uses keyword matching, an optional classifier model, and a fallback default — all configurable in Settings.",
   "type": "module",

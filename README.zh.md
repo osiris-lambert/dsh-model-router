@@ -8,7 +8,7 @@
 
 ## 安装
 
-在 DSH Desktop 的插件页面添加本仓库的 Git 来源或本地目录。
+在 DSH Desktop 的插件页面安装 `@osiris-lambert/dsh-model-router`，也可以添加本仓库作为 Git 来源或本地目录。
 
 ## 配置
 
@@ -20,7 +20,7 @@
 
 ```yaml
 - id: model-router
-  name: dsh-model-router
+  name: '@osiris-lambert/dsh-model-router'
   config:
     defaultRoute: chat
     classifier:

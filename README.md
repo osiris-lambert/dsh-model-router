@@ -8,7 +8,7 @@ message ──► keyword match ──► classifier model ──► default rou
 
 ## Install
 
-Add this repository as a Git source or a local directory in the DSH Desktop Plugins page.
+Install `@osiris-lambert/dsh-model-router` from the DSH Desktop Plugins page, or add this repository as a Git source or local directory.
 
 ## Configure
 
@@ -20,7 +20,7 @@ For manual configuration, add or override the `model-router` entry in your profi
 
 ```yaml
 - id: model-router
-  name: dsh-model-router
+  name: '@osiris-lambert/dsh-model-router'
   config:
     defaultRoute: chat
     classifier:
